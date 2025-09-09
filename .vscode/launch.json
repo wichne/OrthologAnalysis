@@ -1,0 +1,36 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+//        {
+//            "type": "perl",
+//            "request": "launch",
+//            "name": "Perl-Debug",
+//            "program": "/projects/perlscripts/OrthologAnalysis/check_input.pl",
+//            "stopOnEntry": true,
+//            "reloadModules": true,
+//            "args": ["-i", "/projects/MAMMPROT/orthologs/all_v_all.btab", "-p", "/projects/MAMMPROT/orthologs/proteomes" ],
+//            "cwd": "/projects/MAMMPROT/orthologs/",
+//            "args": ["--glob", "gff", "--faext", "faa"],
+//            "cwd": "/projects/CEE/Variovorax",
+//            "env": {
+//                "ORTHO": "/projects/perlscripts/OrthologAnalysis"
+//            }
+//        },
+        {
+            "type": "perl",
+            "request": "launch",
+            "name": "Perl-Debug",
+            "program": "/projects/perlscripts/OrthologAnalysis/build_ortholog_table.pl",
+            "stopOnEntry": true,
+            "reloadModules": true,
+            "args": ["--namebase", "DEBUG"],
+            "cwd": "/projects/CEE/Variovorax",
+            "env": {
+                "ORTHO": "/projects/perlscripts/OrthologAnalysis"
+            }
+        },
+    ]
+}

@@ -1,0 +1,66 @@
+#!/usr/bin/perl
+
+use strict;
+use Getopt::Long;
+use lib $ENV{ORTHO};
+use OrthologAnalysis;
+
+my $nameglob = "gff";
+my $path = ".";
+my $faext = "faa";
+my %okay;
+my $err = 0;
+
+open(LOG, ">OrthologAnalysis.${$}.errorlog.txt");
+select LOG;
+
+&GetOptions(
+    "glob=s" => \$nameglob,
+    "path=s" => \$path,
+    "faext=s" => \$faext,
+    );
+
+my (@anndb, @faadb);
+for my $f (glob("$path/input/*.$nameglob")) { $f =~ /$path\/input\/(.*)\.$nameglob$/; push @anndb, $1 }
+for my $f (glob("$path/input/*.$faext")) { $f =~ /$path\/input\/(.*)\.$faext$/; push @faadb, $1 }
+if (@anndb != @faadb) { die "Need to have a $nameglob (" . scalar(@anndb) . ")"
+			    . " and a $faext (" . scalar(@faadb) . ") file for each genome\n" }
+
+my ($PtoDB2, $DBtoP2) = &parse_protein_fasta_files("$path/input", $faext);
+my ($PtoDB1, $DBtoP1, $PtoANN) = &parse_gff_files("$path/input", $nameglob, $PtoDB2);
+
+
+
+foreach my $db (@faadb) {
+    print LOG "checking $db\n";
+    my ($faac, $gffc);
+    if (! defined $DBtoP1->{$db} ) { die "Something wrong with input file names that is causing a disagreement in database name ('$db')\n";}
+    if (@{$DBtoP1->{$db}} != @{$DBtoP2->{$db}}) {
+        $err += 1;
+        warn "$db does not have same number of proteins in $nameglob and $faext files: "
+             . join (",", (scalar(@{$DBtoP1->{$db}}), scalar(@{$DBtoP2->{$db}}))) . "\n";
+    }
+    # this is the faa file to gff check:
+    foreach my $prot(@{$DBtoP2->{$db}}) {
+        if (! exists $PtoDB1->{$prot} || $PtoDB1->{$prot} ne $db) {
+            $faac += 1;
+        } else {
+            $okay{$prot};
+        }
+    }
+    if ($faac) {
+        warn "\t$faac proteins in $db $faext file are not $nameglob file\n";
+    }
+    # this is the gff to faa file check
+    foreach my $prot(@{$DBtoP1->{$db}}) {
+        if ($okay{$prot}) { next }
+        if (! exists $PtoDB2->{$prot} || $PtoDB2->{$prot} ne $db) {
+            $gffc += 1;
+        }
+    }
+    if ($gffc) {
+        warn "$gffc proteins in $db $nameglob file are not in $faext file\n";
+    }
+}
+if ($err == 0 ) { print "Everything look okay to go!!\n";}
+exit($err)

@@ -53,87 +53,98 @@ my $per_id_ref = &look_for_bbh(keys %$DBtoP); # populates %BBH
 my @DB = sort keys %$per_id_ref;
 
 # Roll through the pair-wise comparisons
+my $output_count = 0;
 for (my $i=0; $i<@DB; $i++) {
     my $db1 = $DB[$i];
-    print STDERR "Doing $db1...\n";
+    print LOG "Comparing $db1...\n";
     for (my $j=$i+1; $j<@DB; $j++) {
-	my $db2 = $DB[$j];
-	print STDERR "...with $db2\n";
-	
-	my $outfile = "BBH/${db1}_BBH_${db2}";
-	if (! -e "BBH") { system("mkdir BBH"); }
-	if (-s $outfile) {
-	    print STDERR "\tfile $outfile already exists - skipping.\n";
-	    next;
-	}
-	
-	if (! defined $per_id_ref->{$db1}->{$db2}) {
-		print LOG "!!WARN: No scores for $db1 v $db2\n";
-	    warn "Why no scores for $db1 v $db2??";
-	    next
-	} # If we don't have scores for these two dbs
+		my $db2 = $DB[$j];
+		print LOG "\twith $db2\n";
+		$output_count++;
+		
+		my $outfile = "BBH/${db1}_BBH_${db2}";
+		if (! -e "BBH") { system("mkdir BBH"); }
+		if (-s $outfile) {
+			print LOG "\tfile $outfile already exists - skipping.\n";
+			next;
+		}
+		
+		if (! defined $per_id_ref->{$db1}->{$db2}) {
+			print LOG "!!WARN: No scores for $db1 v $db2\n";
+			if (defined $per_id_ref->{$db2}->{$db1}) {
+				print LOG "\t...but we do have scores for $db2 v $db1\n";
+				my $t = $db1;
+				$db1 = $db2;
+				$db2 = $t;
+			} else {
+				warn "Why no scores for $db1 v $db2??";
+				if (!defined $per_id_ref->{$db1}) { warn "Big problem with $db1"}
+				elsif (!defined $per_id_ref->{$db2}) { warn "Big problem with $db2"}
+				next;
+			}
+		}
 
-	# Calculate the AAI for the two genomes so we can set a threshhold.
-	my $index = scalar(@{$per_id_ref->{$db1}->{$db2}}); # how many bbhs are there?
-	my $sum = 0;
-	foreach (@{$per_id_ref->{$db1}->{$db2}}) { $sum += $_ } # sum the AAIDs
-	my $avg = $sum/$index; # calculate the average
+		# Calculate the AAI for the two genomes so we can set a threshhold.
+		my $index = scalar(@{$per_id_ref->{$db1}->{$db2}}); # how many bbhs are there?
+		my $sum = 0;
+		foreach (@{$per_id_ref->{$db1}->{$db2}}) { $sum += $_ } # sum the AAIDs
+		my $avg = $sum/$index; # calculate the average
 
-	# Calculate the stdev for bbh AAI
-	my $x = 0;
-	foreach (@{$per_id_ref->{$db1}->{$db2}}) { $x += ($_ - $avg)**2 }
-	my $stdev = sqrt($x/$index);
+		# Calculate the stdev for bbh AAI
+		my $x = 0;
+		foreach (@{$per_id_ref->{$db1}->{$db2}}) { $x += ($_ - $avg)**2 }
+		my $stdev = sqrt($x/$index);
 
-	# The threshhold is 2 stdev from the average.
-	my $keep_threshold = sprintf "%.2f\n",($avg-2*$stdev);
-	if ($keep_threshold < $id_cutoff) { $keep_threshold = $id_cutoff }
-	
-	if ($VERBOSE) {
-	    print LOG "$db1 - $db2\n";
-	    print LOG "index =    $index\n";
-	    printf LOG "Avg per_id = %.2f\n",$avg;
-	    printf LOG "St dev     = %.2f\n",$stdev;
-	    print LOG "Keep threshold  = $keep_threshold\n";
-	}
-	
-	open OUT, ">$outfile";	
+		# The threshhold is 2 stdev from the average.
+		my $keep_threshold = sprintf "%.2f\n",($avg-2*$stdev);
+		if ($keep_threshold < $id_cutoff) { $keep_threshold = $id_cutoff }
+		
+		if ($VERBOSE) {
+			print LOG "$db1 - $db2\n";
+			print LOG "index =    $index\n";
+			printf LOG "Avg per_id = %.2f\n",$avg;
+			printf LOG "St dev     = %.2f\n",$stdev;
+			print LOG "Keep threshold  = $keep_threshold\n";
+		}
+		
+		open OUT, ">$outfile";	
 
-	# we want to print out because this is the multiparanoid input
-	# OID     bits    'species'               'IPscore'  gene        boostrap
-	# 1       1302    dros_sh_dfl_12.pep      1.000   S0_Dshi_0002    100%
-	# 1       1302    bin05.pep       1.000   bin05_02438     100%
+		# we want to print out because this is the multiparanoid input
+		# OID     bits    'species'               'IPscore'  gene        boostrap
+		# 1       1302    dros_sh_dfl_12.pep      1.000   S0_Dshi_0002    100%
+		# 1       1302    bin05.pep       1.000   bin05_02438     100%
 
-	# some of it we'll make up (like IPscore and bootstrap)
+		# some of it we'll make up (like IPscore and bootstrap)
 
-	my $index = 0;
-	foreach my $p (sort {$a cmp $b} keys %BBH) {
-	    if ($PtoDB->{$p} ne $db1) { next }
-	    if (defined $BBH{$p}->{$db2}
-		&& $HITS->{$p}->{$db2}->{'per_id'} >= $keep_threshold
-		) {
-		$index++;
+		my $index = 0;
+		foreach my $p (sort {$a cmp $b} keys %BBH) {
+			if (! grep /$db1/, @{$PtoDB->{$p}}) { next }
+			if (defined $BBH{$p}->{$db2}
+				&& $HITS->{$p}->{$db2}->{'per_id'} >= $keep_threshold) {
+				$index++;
 
-		# multiParanoid input
-		print OUT "$index\t$HITS->{$p}->{$db2}->{bits}\t$db1\t$HITS->{$p}->{$db2}->{score}\t$p\t100%\n";
-		print OUT "$index\t$HITS->{$BBH{$p}->{$db2}}->{$db1}->{bits}\t$db2\t$HITS->{$BBH{$p}->{$db2}}->{$db1}->{score}\t$BBH{$p}->{$db2}\t100%\n";
+				# multiParanoid input
+				print OUT "$index\t$HITS->{$p}->{$db2}->{bits}\t$db1\t$HITS->{$p}->{$db2}->{score}\t$p\t100%\n";
+				print OUT "$index\t$HITS->{$BBH{$p}->{$db2}}->{$db1}->{bits}\t$db2\t$HITS->{$BBH{$p}->{$db2}}->{$db1}->{score}\t$BBH{$p}->{$db2}\t100%\n";
 
-	    }
-	}
-	close OUT;
+			}
+		}
+		close OUT;
     }
 }
+print LOG "Expecting $output_count output files\n";
 
 exit();
 
 sub look_for_bbh {
     my @DB = @_;
     my %per_id_ref;
-    #my %BBH;
+    my %BBHCOUNT;
     
     # Go through each protein
     foreach my $p (keys %$HITS) {
-		my $db = $PtoDB->{$p};
-		if (!$db) { 
+		# I think if the protein is in multiple genomes I only have to do this once
+		if (!defined $PtoDB->{$p}) { 
 			print LOG "Where did this protein come from? It's not in any of the parsed fasta files: $p\n";
 			die "Where did this protein come from? It's not in any of the parsed fasta files: $p\n";
 		}
@@ -141,28 +152,40 @@ sub look_for_bbh {
 		# go through each db
 		foreach my $qdb (@DB) {
 			# skip if there's no hits
-			if (! defined $HITS->{$p}->{$qdb}->{'tophit'}) { next }
+			if (! defined $HITS->{$p}->{$qdb}->{'tophit'}) { 
+				#print LOG "No tophit for protein $p in $qdb\n"; 
+				next;
+			}
 
 			my $q = $HITS->{$p}->{$qdb}->{'tophit'}; # ie top hit from other genome
+
+			foreach my $db (@{$PtoDB->{$p}}) {
 			# Check for unidirectional hits. 
-			if (! defined $HITS->{$q}->{$db}) {   # perhaps because length cutoff wasnt' met for a fusion protein...
+#			if (! defined $HITS->{$q}->{$db}) {   # perhaps because length cutoff wasnt' met for a fusion protein...
 				# Not sure why this code is here. Do we really want to include 
 				# unidirectional hits?
 				# print OUT "$p\t$q\t$HITS{$p}->{$qdb}->{per_id}\t!!! no reciprocal hit\n";
 				# $BBH{$p} = {$q};
-			}
+#			}
 			# This is the magic - when two proteins are reciprocal best matches
-			elsif ($HITS->{$q}->{$db}->{'tophit'} eq $p) {
-				if ($BBH{$p}->{$qdb} eq $q && $BBH{$q}->{$db} eq $p) { next } # we already found this one
-				# print "$p\t$q\t$HITS{$p}->{$qdb}->{bits}\n";
-				# Add per_ids to array for AAAI calculation
-				push @{$per_id_ref{$db}->{$qdb}}, ($HITS->{$p}->{$qdb}->{'per_id'}, $HITS->{$q}->{$db}->{'per_id'});
-				push @{$per_id_ref{$qdb}->{$db}}, ($HITS->{$p}->{$qdb}->{'per_id'}, $HITS->{$q}->{$db}->{'per_id'});
-				$BBH{$p}->{$qdb} = $q;
-				$BBH{$q}->{$db} = $p;
+				if ($HITS->{$q}->{$db}->{'tophit'} eq $p) {
+					if ($BBH{$p}->{$qdb} eq $q && $BBH{$q}->{$db} eq $p) { next } # we already found this one
+					# print "$p\t$q\t$HITS{$p}->{$qdb}->{bits}\n";
+					# Add per_ids to array for AAAI calculation
+					push @{$per_id_ref{$db}->{$qdb}}, ($HITS->{$p}->{$qdb}->{'per_id'}, $HITS->{$q}->{$db}->{'per_id'});
+					push @{$per_id_ref{$qdb}->{$db}}, ($HITS->{$p}->{$qdb}->{'per_id'}, $HITS->{$q}->{$db}->{'per_id'});
+					$BBH{$p}->{$qdb} = $q;
+					$BBH{$q}->{$db} = $p;
+					$BBHCOUNT{$qdb}{$db}++;
+				}
 			}
 		}
     }
+	foreach my $q(keys %BBHCOUNT) {
+		foreach my $r(keys %{$BBHCOUNT{$q}}) {
+			print LOG "bbh parse: $q -> $r : $BBHCOUNT{$q}{$r}\n";
+		}
+	}
     return (\%per_id_ref);
 }
 
@@ -178,75 +201,94 @@ sub read_file {
 	
     my $header;
     my $last;
+	my %HITCOUNT;
     while (my $line = <$IN>) {
-	my ($qryacc, $refacc, $bits, $per_id, $qry_len, $ref_len);
-	# Need the header stuff for MSOAR, if we're using that, which we aren't.
-	if ($line =~ /^\#/) {
-	    $header .= $line;
-	    next;
-	}
-	chomp $line;
-	my @f = split/\t/, $line;
-	if ($line && @f == 14) {
-	    # tab_blast data
-	    $qryacc = id_from_accession($f[0]);
-	    $refacc = id_from_accession($f[4]);
-	    $bits = $f[10];
-	    $per_id = $f[12];
-	    $qry_len = $f[1];
-	    $ref_len = $f[6];
-	} elsif ($line && @f == 12) {
-	    # mtab data
-	    $qryacc = id_from_accession($f[0]);
-	    $refacc = id_from_accession($f[1]);
-	    $bits = $f[11] * 1;
-	    $per_id = $f[2];
-	    $qry_len = 1;
-	    $ref_len = 1;
-	} else {
-	    print LOG "Don't recognize format of tabulated blast output\n";
-		die "Don't recognize format of tabulated blast output\n";
-	}
+		my ($qryacc, $refacc, $bits, $per_id, $qry_len, $ref_len);
+		# Need the header stuff for MSOAR, if we're using that, which we aren't.
+		if ($line =~ /^\#/) {
+			$header .= $line;
+			next;
+		}
+		chomp $line;
+		my @f = split/\t/, $line;
+		if ($line && @f == 14) {
+			# tab_blast data
+			$qryacc = id_from_accession($f[0]);
+			$refacc = id_from_accession($f[4]);
+			$bits = $f[10];
+			$per_id = $f[12];
+			$qry_len = $f[1];
+			$ref_len = $f[6];
+		} elsif ($line && @f == 12) {
+			# mtab data
+			$qryacc = id_from_accession($f[0]);
+			$refacc = id_from_accession($f[1]);
+			$bits = $f[11] * 1;
+			$per_id = $f[2];
+			$qry_len = 1;
+			$ref_len = 1;
+		} else {
+			print LOG "Don't recognize format of tabulated blast output\n";
+			die "Don't recognize format of tabulated blast output\n";
+		}
 
-	# Had a problem where a complex product descriptor:
-	# >WP_003704837.1 (galactosaminyl)2-N,N'-diacetylbacillosaminyl-alpha1-diphospho-di-trans,octa-cis-undecaprenol synthase PglE [Neisseria gonorrhoeae]
-	# was showing up appended to the accession in the btab:
-	# WP_003704837.1(galactosaminyl)2-N,N'-diacetylbacillosaminyl-alpha1-diphospho-di-trans,octa-cis-undecaprenol
-	# Not sure if this is a blast problem or a btab problem - Had to 'manually' fix this in the btab file.
-	if (! defined $PtoDB->{$qryacc}) {
-	    print LOG "The query accession $f[0] ($qryacc) isn't in the fasta file. This needs to be fixed.\n";
-		die "The query accession $f[0] ($qryacc) isn't in the fasta file. This needs to be fixed.\n";
-	}
-	
-	if (! defined $PtoDB->{$refacc}) {
-	    print LOG "The reference accession $f[4] ($refacc) isn't in the fasta file. This needs to be fixed.\n";
-		die "The reference accession $f[4] ($refacc) isn't in the fasta file. This needs to be fixed.\n";
-	}
-	
-	# self hit
-	if ($qryacc eq $refacc) {
-	    $HITS->{$qryacc}->{self_hit} = $bits;
-	    next;
-	}
-	# paralogous hit (in same genome)
-	elsif ($PtoDB->{$qryacc} eq $PtoDB->{$refacc}) { next }
-	
-	# This is the meat right here. Comparison against length and id cutoffs
-	# populates the Data table.
-	if (!(defined($HITS->{$qryacc}->{$PtoDB->{$refacc}})) &&  # this is the top hit to this genome
-	    ($per_id >= $id_cutoff) &&
-		((($f[3]-$f[2]+1)/$f[1] > $length_cutoff) || (($f[8]-$f[7]+1)/$f[6] > $length_cutoff))) {
-#	    $ref_len/$qry_len >= $length_cutoff) {
-	    # why do I calculate this score and then not use it? I guess this gets piped to paranoid, and it doesn't like non-1 values?
-		my $score = $HITS->{$qryacc}->{self_hit} ? $bits/$HITS->{$qryacc}->{self_hit} : 1;
-		$HITS->{$qryacc}->{$PtoDB->{$refacc}} = {'header' => $header,
-						'tophit' => $refacc,
-						'per_id' => $per_id,
-						'bits'   => $bits,
-						'score'  => 1,
-						'blast_data' => $line};
+		# Had a problem where a complex product descriptor:
+		# >WP_003704837.1 (galactosaminyl)2-N,N'-diacetylbacillosaminyl-alpha1-diphospho-di-trans,octa-cis-undecaprenol synthase PglE [Neisseria gonorrhoeae]
+		# was showing up appended to the accession in the btab:
+		# WP_003704837.1(galactosaminyl)2-N,N'-diacetylbacillosaminyl-alpha1-diphospho-di-trans,octa-cis-undecaprenol
+		# Not sure if this is a blast problem or a btab problem - Had to 'manually' fix this in the btab file.
+		if (! defined $PtoDB->{$qryacc}) {
+			print LOG "The query accession $f[0] ($qryacc) isn't in the fasta file. This needs to be fixed.\n";
+			die "The query accession $f[0] ($qryacc) isn't in the fasta file. This needs to be fixed.\n";
+		}
+		
+		if (! defined $PtoDB->{$refacc}) {
+			print LOG "The reference accession $f[4] ($refacc) isn't in the fasta file. This needs to be fixed.\n";
+			die "The reference accession $f[4] ($refacc) isn't in the fasta file. This needs to be fixed.\n";
+		}
+		
+		# Need to make sure we account for all instances of multispecies accessions
+		foreach my $qrydb (@{$PtoDB->{$qryacc}}) {
+			foreach my $refdb (@{$PtoDB->{$refacc}}) {
+				if ($qryacc eq $refacc) {
+					if ($qrydb eq $refdb) {
+						$HITS->{$qryacc}->{self_hit} = $bits;
+						next;
+					} else {
+						$HITS->{$qryacc}->{$refdb} = {'header' => $header,
+													'tophit' => $refacc,
+													'per_id' => $per_id,
+													'bits'   => $bits,
+													'score'  => 1,
+													'blast_data' => $line};
+						$HITCOUNT{$qrydb}{$refdb}++;
+					}
+				} else {
+					# check for paralog
+					if ($qrydb eq $refdb) { next }
+
+					# This is the meat right here. Comparison against length and id cutoffs
+					# populates the Data table.
+					if (!(defined($HITS->{$qryacc}->{$refdb})) &&  # i.e., this is the top hit to this genome
+						($per_id >= $id_cutoff) &&					# and hit is above the score threshold
+						((($f[3]-$f[2]+1)/$f[1] > $length_cutoff) || (($f[8]-$f[7]+1)/$f[6] > $length_cutoff))) {	# and it meets the length threshold
+						my $score = $HITS->{$qryacc}->{self_hit} ? $bits/$HITS->{$qryacc}->{self_hit} : 1;
+						$HITS->{$qryacc}->{$refdb} = {'header' => $header,
+													'tophit' => $refacc,
+													'per_id' => $per_id,
+													'bits'   => $bits,
+													'score'  => 1,
+													'blast_data' => $line};
+						$HITCOUNT{$qrydb}{$refdb}++;
+					}
+				}
 			}
-			$header = "";
+		}
+	}
+	foreach my $q(keys %HITCOUNT) {
+		foreach my $r (keys %{$HITCOUNT{$q}}) {
+			print LOG "parse blast: $q to $r top hit count: $HITCOUNT{$q}{$r}\n";
+		}
 	}
     close $IN;
     return $HITS;

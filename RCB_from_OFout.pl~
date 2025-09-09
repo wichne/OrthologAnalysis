@@ -1,0 +1,39 @@
+#!/usr/bin/perl
+
+$OFout_dir =;
+my %HITS;
+for $file (<*.txt.gz>) {
+    &read_file($file, \%HITS);
+}
+
+
+sub read_file {
+    my $file = shift;
+    my $HITS = shift;
+
+    print "Reading file $file\n";
+    
+    open (IN, $file) or die "Can't open file $file: $!\n";
+
+    while (my $line = <IN>) {
+	#qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore
+	my ($qry, $trg, $perid, $length, $mm, $gap, $qstart, $qend, $sstart,
+	    $send, $evalue, $bits) = split(/\t/, $line);
+	if ($qry eq $trg) {
+	    # this is the self-hit file - shall we skip it?
+	    $HITS->{$qry}->{self_hit} = $bits;
+	} else {
+	    my ($qrydb, $qryidx) = split("_", $qry);
+	    my ($trgdb, $trgidx) = split("_", $trg);
+	    # we only want the top hit, unless the hit is
+	    if (! defined $HITS->{$qry}->{$refdb} && $perid >= $id_cutoff &&
+		(($qend-$qstart+1)/$length) > $length_cutoff) {
+		$HITS->{$qry}->{$trgdb} = {'tophit' => $trg,
+					       'per_id' => $perid,
+					       'bits' => $bits,
+					       'data' => $line};
+	    }
+	}
+    }
+    close IN;
+}

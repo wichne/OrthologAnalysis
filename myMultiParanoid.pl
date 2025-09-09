@@ -411,21 +411,21 @@ sub findNewOrtho { #adds orthologs from the remaining genome pairs
     my($new, $ii, $j, $jj, $sm, $newel);
 
     for (keys(%{$source_by_gene->{$thepair}->{$g}})) {
-	next if $source_by_taken->{$thepair}->{$_};
-	$newel = $#{$new} + 1;
-	for $jj(@{$source_by_gene->{$thepair}->{$g}->{$_}}) {
-	    $new->[$newel]->[$j] = $jj;
-	    $j++;
-	}
+		next if $source_by_taken->{$thepair}->{$_};
+		$newel = $#{$new} + 1;
+		for $jj(@{$source_by_gene->{$thepair}->{$g}->{$_}}) {
+			$new->[$newel]->[$j] = $jj;
+			$j++;
+		}
     }
     if (scalar(@{$new}) == 1) {
-	$new = findOrthos($new->[0]->[$place{'clusterID'}], $new->[0]->[$place{'pair'}]);
-	if (scalar(@{$new}) > 1) {
-	    return($new);}
-	else {print  "Unpaired  seed ortholog...$new->[0]->[$place{'gene'}]\n";}
+		$new = findOrthos($new->[0]->[$place{'clusterID'}], $new->[0]->[$place{'pair'}]);
+		if (scalar(@{$new}) > 1) {
+			return($new);}
+		else { print  "Unpaired  seed ortholog...$new->[0]->[$place{'gene'}]\n"; }
     }
     elsif (scalar(@{$new}) > 1) {
-	print  "Multiple  seed orthologs...\nPair '$thepair'\tGene '$g'";
+		print  "Multiple seed orthologs...\nPair '$thepair'\tGene '$g'";
     }
     return(undef);
 }
@@ -435,9 +435,9 @@ sub isNew {
     my($ii);
 
     for $ii(@{$seeds}) {
-	if (($ii->[$place{'gene'}] eq $new->[$place{'gene'}]) and ($ii->[$place{'pair'}] eq $new->[$place{'pair'}])) {
-	    return(undef);
-	}
+		if (($ii->[$place{'gene'}] eq $new->[$place{'gene'}]) and ($ii->[$place{'pair'}] eq $new->[$place{'pair'}])) {
+			return(undef);
+		}
     }
     return(1);
 }

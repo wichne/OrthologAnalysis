@@ -37,7 +37,8 @@ foreach my $db (@faadb) {
     my ($faac, $gffc);
     
     # Do we have matching file names?
-    if (! defined $GFFtoP->{$db} ) { die "Something wrong with input file names that is causing a disagreement in database name ('$db')\n";}
+    my $bad_dbs = 0;
+    if (! defined $GFFtoP->{$db} ) { warn "FAA: Something wrong with input file names that is causing a disagreement in database name ('$db')\n"; $bad_dbs++;}
 
     # Do we have the same number of records?
     if (@{$GFFtoP->{$db}} != @{$FAAtoP->{$db}}) {
@@ -49,7 +50,7 @@ foreach my $db (@faadb) {
     # Do we have the same accessions in each file?
     # this is the faa to gff check
     foreach my $prot(@{$FAAtoP->{$db}}) {
-        if (! exists $PtoGFF->{$prot} || $PtoGFF->{$prot} ne $db) {
+        if (! exists $PtoGFF->{$prot} || ! grep /$db/, @{$PtoGFF->{$prot}}) {
 	    print "$prot is in $faext file but not $nameglob file\n";
             $faac += 1;
         } else {
@@ -62,7 +63,7 @@ foreach my $db (@faadb) {
     # this is the gff to faa check
     foreach my $prot(@{$GFFtoP->{$db}}) {
         if ($okay{$prot}) { next }
-        if (! exists $PtoFAA->{$prot} || $PtoFAA->{$prot} ne $db) {
+        if (! exists $PtoFAA->{$prot} || ! grep /$db/, @{$PtoFAA->{$prot}}) {
 	    print "$prot is in $nameglob file but not $faext file\n";
             $gffc += 1;
         }
@@ -70,6 +71,8 @@ foreach my $db (@faadb) {
     if ($gffc) {
         warn "$gffc proteins in $db $nameglob file are not in $faext file\n";
     }
+
+    if ($bad_dbs) { die() }
 }
 if ($err == 0 ) { print "Everything look okay to go!!\n";}
 exit($err)

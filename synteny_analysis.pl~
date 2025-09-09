@@ -1,0 +1,277 @@
+#!/usr/bin/perl
+use DBI;
+use Getopt::Std;
+use strict;
+
+# to use this program
+# need to provide -c multiparanoid.out < *.ortho (these files are the output from myMultiParanoid)
+my %arg;
+&getopts('c:',\%arg);
+my $infile = $arg{c} ? $arg{c} : "multiparanoid.out";
+
+# read in the multiparanoid output
+my %GENECLUST;
+open my $clusterIN, $infile or die "Pluh.\n";
+while (my $line = <$clusterIN>) {
+    chomp $line;
+    my ($clust_id,
+	$genome,
+	$protein,
+	$is_seed,
+	$confidence,
+	$all_species,
+	$tree_conflict) = split(/\t/, $line);
+    $GENECLUST{$genome}->{$protein} = $clust_id;
+}
+
+my $GENES = {};
+my %LOOKUP;
+my %SYN;
+my %SYNGROUP;
+my $syngroupcount;
+my %GROUP;
+my %INFO;
+
+# read in an .ortho file
+# with format
+# id, bits?, genome, (1)?, protein_id, confidence(100%)?
+while (my $file = <STDIN>) {
+    my %BBH;
+    my ($set1, $set2);
+    if ($file =~ /([^\.]+)\.([^\.]+)\.ortho/) {
+	$set1 = $1;
+	$set2 = $2;
+    } else { die "Set names can't be determined from filename $file. Needs to be set1.set2.ortho\n";}
+
+    # read the bbhs into a structure
+    open (my $bbh_in, $file) or die "Can't open $file: $!\n";
+    while (my $line1 = <$bbh_in>) {
+	my @f1 = split(/\s+/, $line1);
+	my @acc1 = split(/\|/, $f1[4]);
+	# many of the accessions have 'db|acc' structure, so make sure we get an acc by 
+	my $acc1 = @acc1 > 1 ? $acc1[1] : $acc1[0];
+
+	# lines come in pairs, so read in second line
+	my $line2 = <$bbh_in>;
+	my @f2 = split(/\s+/, $line2);
+	my @acc2 = split(/\|/, $f2[4]);
+	my $acc2 = @acc2 > 1 ? $acc2[1] : $acc2[0];
+
+	# make sure the lines pair appropriately by the bbh id
+	if ($f1[0] != $f2[0]) { die "Problem with bbh file $file:\n$line1$line2"; }
+	# I guess we won't worry for now about identical accs between genomes
+	$BBH{$set1}->{$acc1} = $acc2;
+	$BBH{$set2}->{$acc2} = $acc1;
+    }
+    
+    # get sequences and genes from the sets and make ordered structures
+    # 
+    foreach my $set ($set1, $set2) {
+	if (-e "$set.info" && ! defined $INFO{$set}) {
+	    &process_info_file($set, $GENES, \%LOOKUP);
+	} elsif (-e "$set.gtf" && ! defined $INFO{$set}) {
+	    &process_gtf_file($set, $GENES, \%LOOKUP);
+	} elsif (-e "$set.gff" && ! defined $INFO{$set}) {
+	    &process_gff_file($set, $GENES, \%LOOKUP);
+	} else {
+	    die "Need a .gff, .gtf or .info file for every genome: need one for $set1 or $set2";
+	}
+    }
+
+    
+    while (my ($g, $h) = each %{$BBH{$set1}}) {
+	# see if the upstream and downstream genes are bbhs with 
+	# the bbh's upstream and downstream genes
+	my $usg1 = $GENES->{$LOOKUP{$g}->{'set'}}->{$LOOKUP{$g}->{'seq'}}->[$LOOKUP{$g}->{'idx'}+1];
+	my $dsg1 = $GENES->{$LOOKUP{$g}->{'set'}}->{$LOOKUP{$g}->{'seq'}}->[$LOOKUP{$g}->{'idx'}-1];
+	my $ush1 = $GENES->{$LOOKUP{$h}->{'set'}}->{$LOOKUP{$h}->{'seq'}}->[$LOOKUP{$h}->{'idx'}+1];
+	my $dsh1 = $GENES->{$LOOKUP{$h}->{'set'}}->{$LOOKUP{$h}->{'seq'}}->[$LOOKUP{$h}->{'idx'}-1];
+	my $usg2 = $GENES->{$LOOKUP{$g}->{'set'}}->{$LOOKUP{$g}->{'seq'}}->[$LOOKUP{$g}->{'idx'}+2];
+	my $dsg2 = $GENES->{$LOOKUP{$g}->{'set'}}->{$LOOKUP{$g}->{'seq'}}->[$LOOKUP{$g}->{'idx'}-2];
+	my $ush2 = $GENES->{$LOOKUP{$h}->{'set'}}->{$LOOKUP{$h}->{'seq'}}->[$LOOKUP{$h}->{'idx'}+2];
+	my $dsh2 = $GENES->{$LOOKUP{$h}->{'set'}}->{$LOOKUP{$h}->{'seq'}}->[$LOOKUP{$h}->{'idx'}-2];
+#	print "$usg\t$g\t$dsg  <=>  $ush\t$h\t$dsh\n$BBH{$usg}\t$BBH{$g}\t$BBH{$dsg}  <=>  $BBH{$ush}\t$BBH{$h}\t$BBH{$dsh}\n\n" if (($BBH{$usg} && ($BBH{$usg} eq $ush || $BBH{$usg} eq $dsh)) || ($BBH{$dsg} && ($BBH{$dsg} eq $ush || $BBH{$dsg} eq $dsh)));
+	my $syn_score = 0;
+	foreach my $sg ($usg1, $dsg1, $usg2, $dsg2) {
+	    foreach my $sh ($ush1, $dsh1, $ush2, $dsh2) {
+		$syn_score += 2 if ($BBH{$set1}->{$sg} && ($BBH{$set1}->{$sg} eq $sh));
+		$syn_score += 1 if ($GENECLUST{$sg} && ($GENECLUST{$sg} eq $GENECLUST{$sh}));
+	    }
+	}
+
+	if ($syn_score > 1) {
+	    if (defined $SYNGROUP{$g} && defined $SYNGROUP{$h}){
+		if ($SYNGROUP{$g} == $SYNGROUP{$h}) {
+		} else {
+#		    print STDERR "Merging groups $SYNGROUP{$g} and $SYNGROUP{$h}\n";
+#		    my $deletegroup = $SYNGROUP{$h};
+#		    foreach my $i (keys %{$GROUP{$deletegroup}}) {
+#			$SYNGROUP{$i} = $SYNGROUP{$g};
+#			$GROUP{$SYNGROUP{$g}}->{$i} = 1;
+#		    }
+#		    delete $GROUP{$deletegroup};
+		}
+	    } elsif (defined $SYNGROUP{$g}) {
+		$SYNGROUP{$h} = $SYNGROUP{$g};
+		$GROUP{$SYNGROUP{$g}}->{$set1} = $g;
+		$GROUP{$SYNGROUP{$h}}->{$set2} = $h;
+	    } elsif (defined $SYNGROUP{$h}) {
+		$SYNGROUP{$g} = $SYNGROUP{$h};
+		$GROUP{$SYNGROUP{$h}}->{$set2} = $h;
+		$GROUP{$SYNGROUP{$g}}->{$set1} = $g;
+	    } else {
+		$syngroupcount++;
+		$SYNGROUP{$g} = $syngroupcount;
+		$GROUP{$SYNGROUP{$g}}->{$set1} = $g;
+		$SYNGROUP{$h} = $SYNGROUP{$g};
+		$GROUP{$SYNGROUP{$h}}->{$set2} = $h;
+	    }
+	}
+    }
+}
+
+# print a header row
+print "Id\t" . join("\t", sort keys %$GENES) . "\n";
+
+foreach my $i (sort {$a<=>$b} keys %GROUP) {
+    print "$i";
+    foreach my $g(sort keys %$GENES) {
+	print "\t" . $GROUP{$i}->{$g};
+    }
+#    print "$g\t";
+#    &explode_print(\%SYN, $g);
+    print "\n";
+}
+
+sub explode_print {
+    my $href = shift;
+    my $g = shift;
+    foreach my $h (@{$href->{$g}->{2}}) {
+	print "$h\t";
+	&explode_print($href, $h);
+    }
+#    print "(";
+#    foreach my $h (@{$href->{$g}->{1}}) {
+#	&explode_print($href, $h);
+#    }
+#    print ")\n";
+#    print "\n";
+}
+
+sub process_info_file {
+    my $set = shift;
+    my $GENES = shift;
+    my $LOOKUP = shift;
+    
+    my $file = $set . ".info";
+    open(my $info, $file) or die "Can't open $file for read: $!\n";
+    my %D;
+    while (my $line = <$info>) {
+	chomp; $line;
+	my ($racc, $lo, $dir, $seq_acc) = split/\s+/, $line;
+	my @acc = split/\|/, $racc;
+	my $acc = @acc > 1 ? $acc[1] : $acc[0];
+	$D{$acc} = { 'posn' => $lo,
+			 'dir' => $dir,
+			 'seq' => $seq_acc};
+    }
+    foreach my $racc (sort {$D{$a}->{seq} cmp $D{$b}->{seq} || $D{$a}->{posn} <=> $D{$b}->{posn}} keys %D) {
+	my @acc = split/\|/, $racc;
+	my $acc = @acc > 1 ? $acc[1] : $acc[0];
+	push @{$GENES->{$set}->{$D{$acc}->{seq}}}, $acc;
+	$LOOKUP->{$acc} = {'set' => $set,
+			       'seq' => $D{$acc}->{seq},
+			       'idx' => $#{$GENES->{$set}->{$D{$acc}->{seq}}}};
+    }
+}
+
+sub process_gtf_file {
+    my $set = shift;
+    my $GENES = shift;
+    my $LOOKUP = shift;
+
+    my $file = $set . ".gtf";
+    open(my $gtf, $set . ".gtf") or die "Can't open $file for read: $!\n";
+    my %D;
+    while (my $line = <$gtf>) {
+	chomp $line;
+	my ($seq_acc,
+	    $source,
+	    $type,
+	    $start,
+	    $end,
+	    $dot,
+	    $strand,
+	    $frame,
+	    $notes) = split(/\t/, $line);
+	if ($type ne "CDS") { next }
+	my @n = split(/;/, $notes);
+	my $racc; # for 'raw accession'
+	if ($n[0] =~ /ID=(.*)/) { $racc = $1 }
+	else { warn "Wait, why is the ID the first field in '$notes'?\n" }
+
+	# clean up the accession
+	my @acc = split/\|/, $racc;
+	my $acc = @acc > 1 ? $acc[1] : $acc[0];
+	$D{$acc} = { 'posn' => $start,
+			 'dir' => $strand,
+			 'seq' => $seq_acc};
+    }
+    foreach my $acc (sort {$D{$a}->{seq} cmp $D{$b}->{seq} || $D{$a}->{posn} <=> $D{$b}->{posn}} keys %D) {
+	# build an array of the accessions in order, stored by seq_acc and genome
+	push @{$GENES->{$set}->{$D{$acc}->{seq}}}, $acc;
+	# and a lookup of the genome, seq_acc, and position index by accession
+	$LOOKUP->{$acc} = {'set' => $set,
+			       'seq' => $D{$acc}->{seq},
+			       'idx' => $#{$GENES->{$set}->{$D{$acc}->{seq}}}};
+    }
+	
+}
+
+sub process_gff_file {
+    my $set = shift;
+    my $GENES = shift;
+    my $LOOKUP = shift;
+
+    my $file = $set . ".gff";
+    open(my $gff, $set . ".gff") or die "Can't open $file for read: $!\n";
+    my %D;
+    while (my $line = <$gff>) {
+	chomp $line;
+	my ($seq_acc,
+	    $source,
+	    $type,
+	    $start,
+	    $end,
+	    $dot,
+	    $strand,
+	    $frame,
+	    $notes) = split(/\t/, $line);
+	if ($type ne "CDS") { next }
+	my @n = split(/;/, $notes);
+	my $racc; # for 'raw accession'
+	if ($n[0] =~ /ID=(.*)/) { $racc = $1 }
+	for my $m(@n) {
+	    if ($m =~ /^locus_tag=(.*)/) {
+		$racc = $1;
+	    }
+	}
+	if (! $racc) { warn "Wait, couldn't find an accession in $notes\n"; }
+
+	# clean up the accession
+	my @acc = split/\|/, $racc;
+	my $acc = @acc > 1 ? $acc[1] : $acc[0];
+	$D{$acc} = { 'posn' => $start,
+			 'dir' => $strand,
+			 'seq' => $seq_acc};
+    }
+    foreach my $acc (sort {$D{$a}->{seq} cmp $D{$b}->{seq} || $D{$a}->{posn} <=> $D{$b}->{posn}} keys %D) {
+	# build an array of the accessions in order, stored by seq_acc and genome
+	push @{$GENES->{$set}->{$D{$acc}->{seq}}}, $acc;
+	# and a lookup of the genome, seq_acc, and position index by accession
+	$LOOKUP->{$acc} = {'set' => $set,
+			       'seq' => $D{$acc}->{seq},
+			       'idx' => $#{$GENES->{$set}->{$D{$acc}->{seq}}}};
+    }
+	
+}

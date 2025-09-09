@@ -68,110 +68,125 @@ fi
 ###############################################################
 # start by running OrthoFinder
 # this generates a LOT of files, but we should be able to get the BBH info from it.
-if [ -e output/OrthoFinder ]
+if command -v "orthofinder" > /dev/null 2>&1
 then
-    echo "Found existing OrthoFinder run. Should I use it? (y/n) "
-    read use_OF
-    if [ $use_OF != "y" ]
+    if [ -e output/OrthoFinder ]
     then
-	echo "Running OrthoFinder..."
+        echo "Found existing OrthoFinder run. Should I use it? (y/n) "
+        read use_OF
+        if [ $use_OF != "y" ]
+        then
+        echo "Running OrthoFinder..."
+            /projects/bifx/OrthoFinder/orthofinder -f ./input -t 32
+            mv ./input/OrthoFinder ./output/
+        fi
+    else
+        echo "Running OrthoFinder..."
         /projects/bifx/OrthoFinder/orthofinder -f ./input -t 32
         mv ./input/OrthoFinder ./output/
     fi
 else
-    echo "Running OrthoFinder..."
-    /projects/bifx/OrthoFinder/orthofinder -f ./input -t 32
-    mv ./input/OrthoFinder ./output/
+    echo "orthofinder is not in the executable path"
 fi
-
 
 ##########################################################################
 #### pair-wise all-vs-all
 echo "Perform pair-wise all versus all search."
 
-if [ -e "$tmp/all_v_all.tab" ]
+if command -v "diamond" > /dev/null 2>&1
 then
-    echo "Found existing all_v_all.tab. Should I use it? (y/n)"
-    read use_pairwise
-    if [ $use_pairwise != "y" ]
+    if [ -e "$tmp/all_v_all.tab" ]
     then
+        echo "Found existing all_v_all.tab. Should I use it? (y/n)"
+        read use_pairwise
+        if [ $use_pairwise != "y" ]
+        then
+            cd $tmp
+            # Perform all vs all search
+            if [ ! -e all.dmnd ]
+            then
+                # Format all.fasta for diamond
+                diamond makedb --in all.fasta -d all
+                # makeblastdb -in all.fasta -dbtype prot -parse_seqids
+            fi
+            echo "Performing diamond search"
+            diamond blastp -d all -q all.fasta -f 6 qseqid qlen qstart qend sseqid sseqid slen sstart send bitscore bitscore ppos pident evalue -o all_v_all.tab --masking seg
+            # blastp -db all.fasta -query all.fasta -num_threads 30 -evalue 1e-10 | tab_blast.pl > all_v_all.tab
+            cd ..
+        fi
+    else
         cd $tmp
-    	# Perform all vs all search
-	    if [ ! -e all.dmnd ]
+        # Perform all vs all search
+        echo "Performing diamond search"
+        if [ ! -e all.dmnd ]
         then
             # Format all.fasta for diamond
             diamond makedb --in all.fasta -d all
             # makeblastdb -in all.fasta -dbtype prot -parse_seqids
         fi
-        echo "Performing diamond search"
-	    diamond blastp -d all -q all.fasta -f 6 qseqid qlen qstart qend sseqid sseqid slen sstart send bitscore bitscore ppos pident evalue -o all_v_all.tab --masking seg
-	    # blastp -db all.fasta -query all.fasta -num_threads 30 -evalue 1e-10 | tab_blast.pl > all_v_all.tab
+        diamond blastp -d all -q all.fasta -f 6 qseqid qlen qstart qend sseqid sseqid slen sstart send bitscore bitscore ppos pident evalue -o all_v_all.tab --masking seg
+        # blastp -db all.fasta -query all.fasta -num_threads 30 -evalue 1e-10 | tab_blast.pl > all_v_all.tab
         cd ..
     fi
 else
-    cd $tmp
-    # Perform all vs all search
-    echo "Performing diamond search"
-    if [ ! -e all.dmnd ]
-    then
-        # Format all.fasta for diamond
-        diamond makedb --in all.fasta -d all
-        # makeblastdb -in all.fasta -dbtype prot -parse_seqids
-    fi
-    diamond blastp -d all -q all.fasta -f 6 qseqid qlen qstart qend sseqid sseqid slen sstart send bitscore bitscore ppos pident evalue -o all_v_all.tab --masking seg
-    # blastp -db all.fasta -query all.fasta -num_threads 30 -evalue 1e-10 | tab_blast.pl > all_v_all.tab
-    cd ..
+    echo "diamond is not in the executable path"
 fi
-
 ############################################################################
-
-# Incorporate OrthoMCL into this script. It is already implemented in build_ortholog_table.pl (reading in groups.txt file)
-
 
 # Use mcl to cluster based on blast output
 echo "Cluster using mcl"
-if [ -e $tmp/out.all.mci.I40 ]
+if command -v "mcl" > /dev/null 2>&1
 then
-    echo "Found an existing out.all.mci.I40. Should I use it? (y/n)"
-    read use_mci
-    if [ $use_mci != "y" ]
+    if [ -e $tmp/out.all.mci.I40 ]
     then
+        echo "Found an existing out.all.mci.I40. Should I use it? (y/n)"
+        read use_mci
+        if [ $use_mci != "y" ]
+        then
+            cd $tmp
+            cut -f 1,5,14 all_v_all.tab > mcl_in.abc
+            mcxload -abc mcl_in.abc --stream-mirror --stream-neg-log10 -stream-tf 'ceil(200)' -o all.mci -write-tab all.tab
+            mcl all.mci -I 4 -use-tab all.tab
+            cd ..
+        fi
+    else
         cd $tmp
-    	cut -f 1,5,14 all_v_all.tab > mcl_in.abc
-	    mcxload -abc mcl_in.abc --stream-mirror --stream-neg-log10 -stream-tf 'ceil(200)' -o all.mci -write-tab all.tab
-	    mcl all.mci -I 4 -use-tab all.tab
+        if [ -z all_v_all.tab ]
+        then
+            echo "all_v_all.tab is empty. Exiting."
+            exit
+        fi
+
+        cut -f 1,5,14 all_v_all.tab > mcl_in.abc
+        mcxload -abc mcl_in.abc --stream-mirror --stream-neg-log10 -stream-tf 'ceil(200)' -o all.mci -write-tab all.tab
+        mcl all.mci -I 4 -use-tab all.tab
         cd ..
     fi
 else
-    cd $tmp
-    if [ -z all_v_all.tab ]
-    then
-        echo "all_v_all.tab is empty. Exiting."
-        exit
-    fi
-
-    cut -f 1,5,14 all_v_all.tab > mcl_in.abc
-    mcxload -abc mcl_in.abc --stream-mirror --stream-neg-log10 -stream-tf 'ceil(200)' -o all.mci -write-tab all.tab
-    mcl all.mci -I 4 -use-tab all.tab
-    cd ..
+    echo "mcl is not in the executable path"
 fi
 
 # Build clusters using mmseqs2
 echo "Build clusters using mmseqs2"
-if [ -e $tmp/mmseqs2.out_cluster.tsv ]
+if command -v "mmseqs" > /dev/null 2>&1
 then
-    echo "Found existing mmseqs2.out_cluster.tsv. Should I use it? (y/n) "
-    read use_clusters
-    if [ $use_clusters != "y" ]
+    if [ -e $tmp/mmseqs2.out_cluster.tsv ]
     then
+        echo "Found existing mmseqs2.out_cluster.tsv. Should I use it? (y/n) "
+        read use_clusters
+        if [ $use_clusters != "y" ]
+        then
+            cd $tmp
+            mmseqs easy-cluster all.fasta mmseqs2.out mmseqs_tmp/ --cluster-reassign
+            cd ..
+        fi
+    else
         cd $tmp
         mmseqs easy-cluster all.fasta mmseqs2.out mmseqs_tmp/ --cluster-reassign
         cd ..
     fi
 else
-    cd $tmp
-    mmseqs easy-cluster all.fasta mmseqs2.out mmseqs_tmp/ --cluster-reassign
-    cd ..
+    echo "mmseqs is not in the executable path"
 fi
 
 # Build pairwise orthologs by bidirectional best hit method
@@ -240,22 +255,27 @@ fi
 
 # Do an HMM search against the equivalog models OR parse existing results
 echo "Perform equivalog TIGRfam search"
-if [ -e $tmp/all.equivalog.tblout ]
+if command -v "hmmsearch" > /dev/null 2>&1
 then
-    echo "Found existing TIGRfam search results. Use them? (y/n) "
-    read do_hmm
-    if [ $do_hmm != "y" ]
+    if [ -e $tmp/all.equivalog.tblout ]
     then
+        echo "Found existing TIGRfam search results. Use them? (y/n) "
+        read do_hmm
+        if [ $do_hmm != "y" ]
+        then
+            cd $tmp
+            hmmsearch -o all.equivalog.out --noali --acc --tblout all.equivalog.tblout --cut_tc --cpu 24 /projects/db/hmms/TIGRFAM/equivalog_models.HMM all.fasta
+            cd ..
+        fi
+    else
         cd $tmp
-    	hmmsearch -o all.equivalog.out --noali --acc --tblout all.equivalog.tblout --cut_tc --cpu 24 /projects/db/hmms/TIGRFAM/equivalog_models.HMM all.fasta
+        hmmsearch -o all.equivalog.out --noali --acc --tblout all.equivalog.tblout --cut_tc --cpu 24 /projects/db/hmms/TIGRFAM/equivalog_models.HMM all.fasta
         cd ..
     fi
 else
-    cd $tmp
-    hmmsearch -o all.equivalog.out --noali --acc --tblout all.equivalog.tblout --cut_tc --cpu 24 /projects/db/hmms/TIGRFAM/equivalog_models.HMM all.fasta
-    cd ..
+    echo "hmmsearch is not in the executable path"
 fi
-       
+
 cp $tmp/all_v_all.tab output/
 cp $tmp/out.all.mci.I40 output/geneFamily
 cp $tmp/BBH/multiparanoid.out ../output/
@@ -264,6 +284,7 @@ cp $tmp/all.equivalog.tblout output/
 cp $tmp/mmseqs2.out_cluster.tsv output/mmseqs2.out
 # OrthoFinder output dir is now moved to output when it's made (see above)
 #cp input/OrthoFinder/.../Orthologues/Ortho... output/
+cp output/OrthoFinder/*/Orthogroups/Orthogroups.tsv output/
  
 # Use the output to build an ortholog table
 #build_ortholog_table.pl -u nels329 -p RenMan -i multiparanoid_15720.out -P Halo -c geneFamily > Halo_ortho.tsv
