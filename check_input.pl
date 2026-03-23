@@ -64,7 +64,7 @@ foreach my $db (@faadb) {
     foreach my $prot(@{$GFFtoP->{$db}}) {
         if ($okay{$prot}) { next }
         if (! exists $PtoFAA->{$prot} || ! grep /$db/, @{$PtoFAA->{$prot}}) {
-	    print "$prot is in $nameglob file but not $faext file\n";
+	    print LOG "$prot is in $nameglob file but not $faext file\n";
             $gffc += 1;
         }
     }

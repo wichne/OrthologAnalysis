@@ -52,7 +52,7 @@ fi
 
 if [ -e $tmp/all.fasta ]
 then
-    echo "Found existing all.fasta. Continue? (y/n)"
+    echo "Found existing all.nr.fasta. Continue? (y/n)"
     read fasta_continue
     if [ $fasta_continue != "y" ]
     then
@@ -62,12 +62,12 @@ else
     # Catenate the protein fasta files into all.pep
     echo "Fasta file is built from .faa files"
     cat input/*.faa >> $tmp/all.fasta
-    # cd-hit -i all.faa -o nr.all.faa -c 1
+    cd-hit -i $tmp/all.fasta -o $tmp/all.nr.fasta -c 1
 fi
 
 ###############################################################
-# start by running OrthoFinder
-# this generates a LOT of files, but we should be able to get the BBH info from it.
+# run OrthoFinder
+# this generates a LOT of files, but we should be able to get the BBH info from it?
 if command -v "orthofinder" > /dev/null 2>&1
 then
     if [ -e output/OrthoFinder ]
@@ -106,12 +106,12 @@ then
             if [ ! -e all.dmnd ]
             then
                 # Format all.fasta for diamond
-                diamond makedb --in all.fasta -d all
+                diamond makedb --in all.nr.fasta -d all.nr
                 # makeblastdb -in all.fasta -dbtype prot -parse_seqids
             fi
             echo "Performing diamond search"
-            diamond blastp -d all -q all.fasta -f 6 qseqid qlen qstart qend sseqid sseqid slen sstart send bitscore bitscore ppos pident evalue -o all_v_all.tab --masking seg
-            # blastp -db all.fasta -query all.fasta -num_threads 30 -evalue 1e-10 | tab_blast.pl > all_v_all.tab
+            diamond blastp -d all.nr -q all.nr.fasta -f 6 qseqid qlen qstart qend sseqid sseqid slen sstart send bitscore bitscore ppos pident evalue -o all_v_all.tab --masking seg
+            # blastp -db all.nr.fasta -query all.nr.fasta -num_threads 30 -evalue 1e-10 | tab_blast.pl > all_v_all.tab
             cd ..
         fi
     else
@@ -121,11 +121,11 @@ then
         if [ ! -e all.dmnd ]
         then
             # Format all.fasta for diamond
-            diamond makedb --in all.fasta -d all
-            # makeblastdb -in all.fasta -dbtype prot -parse_seqids
+            diamond makedb --in all.nr.fasta -d all.nr
+            # makeblastdb -in all.nr.fasta -dbtype prot -parse_seqids
         fi
-        diamond blastp -d all -q all.fasta -f 6 qseqid qlen qstart qend sseqid sseqid slen sstart send bitscore bitscore ppos pident evalue -o all_v_all.tab --masking seg
-        # blastp -db all.fasta -query all.fasta -num_threads 30 -evalue 1e-10 | tab_blast.pl > all_v_all.tab
+        diamond blastp -d all.nr -q all.nr.fasta -f 6 qseqid qlen qstart qend sseqid sseqid slen sstart send bitscore bitscore ppos pident evalue -o all_v_all.tab --masking seg
+        # blastp -db all.nr.fasta -query all.nr.fasta -num_threads 30 -evalue 1e-10 | tab_blast.pl > all_v_all.tab
         cd ..
     fi
 else
@@ -177,12 +177,12 @@ then
         if [ $use_clusters != "y" ]
         then
             cd $tmp
-            mmseqs easy-cluster all.fasta mmseqs2.out mmseqs_tmp/ --cluster-reassign
+            mmseqs easy-cluster all.nr.fasta mmseqs2.out mmseqs_tmp/ --cluster-reassign
             cd ..
         fi
     else
         cd $tmp
-        mmseqs easy-cluster all.fasta mmseqs2.out mmseqs_tmp/ --cluster-reassign
+        mmseqs easy-cluster all.nr.fasta mmseqs2.out mmseqs_tmp/ --cluster-reassign
         cd ..
     fi
 else
@@ -264,24 +264,26 @@ then
         if [ $do_hmm != "y" ]
         then
             cd $tmp
-            hmmsearch -o all.equivalog.out --noali --acc --tblout all.equivalog.tblout --cut_tc --cpu 24 /projects/db/hmms/TIGRFAM/equivalog_models.HMM all.fasta
+            hmmsearch -o all.equivalog.out --noali --acc --tblout all.equivalog.tblout --cut_tc --cpu 24 /projects/db/hmms/TIGRFAM/equivalog_models.HMM all.nr.fasta
             cd ..
         fi
     else
         cd $tmp
-        hmmsearch -o all.equivalog.out --noali --acc --tblout all.equivalog.tblout --cut_tc --cpu 24 /projects/db/hmms/TIGRFAM/equivalog_models.HMM all.fasta
+        hmmsearch -o all.equivalog.out --noali --acc --tblout all.equivalog.tblout --cut_tc --cpu 24 /projects/db/hmms/TIGRFAM/equivalog_models.HMM all.nr.fasta
         cd ..
     fi
 else
     echo "hmmsearch is not in the executable path"
 fi
 
+cp $tmp/all.nr.fasta.clstr output/
 cp $tmp/all_v_all.tab output/
 cp $tmp/out.all.mci.I40 output/geneFamily
 cp $tmp/BBH/multiparanoid.out ../output/
 cp $tmp/synteny_ortho.out output/
 cp $tmp/all.equivalog.tblout output/
 cp $tmp/mmseqs2.out_cluster.tsv output/mmseqs2.out
+cp $tmp/all.nr.fasta.clstr output/
 # OrthoFinder output dir is now moved to output when it's made (see above)
 #cp input/OrthoFinder/.../Orthologues/Ortho... output/
 cp output/OrthoFinder/*/Orthogroups/Orthogroups.tsv output/

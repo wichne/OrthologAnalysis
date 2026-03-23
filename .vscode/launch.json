@@ -26,7 +26,7 @@
             "program": "/projects/perlscripts/OrthologAnalysis/build_ortholog_table.pl",
             "stopOnEntry": true,
             "reloadModules": true,
-            "args": ["--namebase", "DEBUG"],
+            "args": ["--namebase", "Vario28"],
             "cwd": "/projects/CEE/Variovorax",
             "env": {
                 "ORTHO": "/projects/perlscripts/OrthologAnalysis"

@@ -19,8 +19,8 @@ my $usage = "
 
   USAGE: multi_bbh.pl -i inputfile -p results_dir [-e fasta_file_ext]
 
-    -i - blast_tab.pl output from an all vs all blastp search.
-    -p - file path to directory containing input files and all_v_all results
+    -i - tabular output from an all vs all blastp search.
+    -p - file path to directory containing input files
     -e - file extension used for input fasta files (default 'faa')
     ";
 
@@ -140,8 +140,8 @@ sub look_for_bbh {
     my @DB = @_;
     my %per_id_ref;
     my %BBHCOUNT;
-    
-    # Go through each protein
+
+    # Go through each protein - this has already been reredundified during the HITS parse
     foreach my $p (keys %$HITS) {
 		# I think if the protein is in multiple genomes I only have to do this once
 		if (!defined $PtoDB->{$p}) { 
@@ -192,6 +192,10 @@ sub look_for_bbh {
 sub read_file {
     my $file = shift;
     my $PtoDB = shift;
+
+    # PtoP has nr acc and list of identical accs
+    # PotP has accession and the nr acc
+    my ($PtoP, $PotP) = &parse_cdhit_clstr("all.nr.fasta.clstr");
     
     print LOG "Reading input file $file\n";
     print STDERR "Reading input file $file\n";
@@ -201,7 +205,7 @@ sub read_file {
 	
     my $header;
     my $last;
-	my %HITCOUNT;
+    my %HITCOUNT;
     while (my $line = <$IN>) {
 		my ($qryacc, $refacc, $bits, $per_id, $qry_len, $ref_len);
 		# Need the header stuff for MSOAR, if we're using that, which we aren't.
@@ -238,48 +242,52 @@ sub read_file {
 		# WP_003704837.1(galactosaminyl)2-N,N'-diacetylbacillosaminyl-alpha1-diphospho-di-trans,octa-cis-undecaprenol
 		# Not sure if this is a blast problem or a btab problem - Had to 'manually' fix this in the btab file.
 		if (! defined $PtoDB->{$qryacc}) {
-			print LOG "The query accession $f[0] ($qryacc) isn't in the fasta file. This needs to be fixed.\n";
-			die "The query accession $f[0] ($qryacc) isn't in the fasta file. This needs to be fixed.\n";
+			print LOG "The query accession $f[0] ($qryacc) isn't in any input fasta file. This needs to be fixed.\n";
+			die "The query accession $f[0] ($qryacc) isn't in any input fasta file. This needs to be fixed.\n";
 		}
 		
 		if (! defined $PtoDB->{$refacc}) {
-			print LOG "The reference accession $f[4] ($refacc) isn't in the fasta file. This needs to be fixed.\n";
-			die "The reference accession $f[4] ($refacc) isn't in the fasta file. This needs to be fixed.\n";
+			print LOG "The reference accession $f[4] ($refacc) isn't in any input fasta file. This needs to be fixed.\n";
+			die "The reference accession $f[4] ($refacc) isn't in any input fasta file. This needs to be fixed.\n";
 		}
 		
 		# Need to make sure we account for all instances of multispecies accessions
-		foreach my $qrydb (@{$PtoDB->{$qryacc}}) {
-			foreach my $refdb (@{$PtoDB->{$refacc}}) {
-				if ($qryacc eq $refacc) {
-					if ($qrydb eq $refdb) {
-						$HITS->{$qryacc}->{self_hit} = $bits;
-						next;
-					} else {
-						$HITS->{$qryacc}->{$refdb} = {'header' => $header,
-													'tophit' => $refacc,
-													'per_id' => $per_id,
-													'bits'   => $bits,
-													'score'  => 1,
-													'blast_data' => $line};
-						$HITCOUNT{$qrydb}{$refdb}++;
-					}
-				} else {
-					# check for paralog
-					if ($qrydb eq $refdb) { next }
+		# for each accession, find all the 
+		foreach my $q (keys %{$PtoP->{$qryacc}}) { # this iterates on all the accessions clustered into this accession
+			foreach my $qrydb (@{$PtoDB->{$q}}) { # This iterates on all the genomes with this accession
+				foreach my $r (keys %{$PtoP->{$refacc}}) {
+					foreach my $refdb (@{$PtoDB->{$r}}) {
+						if ($q eq $r) {
+							if ($qrydb eq $refdb) {
+								$HITS->{$q}->{self_hit} = $bits;
+							} else {
+								$HITS->{$q}->{$refdb} = {'header' => $header,
+														 'tophit' => $r,
+														 'per_id' => $per_id,
+														 'bits'   => $bits,
+														 'score'  => 1,
+														 'blast_data' => $line};
+								$HITCOUNT{$qrydb}{$refdb}++;
+							}
+						} else {
+							# check for paralog
+							if ($qrydb eq $refdb) { next }
 
-					# This is the meat right here. Comparison against length and id cutoffs
-					# populates the Data table.
-					if (!(defined($HITS->{$qryacc}->{$refdb})) &&  # i.e., this is the top hit to this genome
-						($per_id >= $id_cutoff) &&					# and hit is above the score threshold
-						((($f[3]-$f[2]+1)/$f[1] > $length_cutoff) || (($f[8]-$f[7]+1)/$f[6] > $length_cutoff))) {	# and it meets the length threshold
-						my $score = $HITS->{$qryacc}->{self_hit} ? $bits/$HITS->{$qryacc}->{self_hit} : 1;
-						$HITS->{$qryacc}->{$refdb} = {'header' => $header,
-													'tophit' => $refacc,
-													'per_id' => $per_id,
-													'bits'   => $bits,
-													'score'  => 1,
-													'blast_data' => $line};
-						$HITCOUNT{$qrydb}{$refdb}++;
+							# This is the meat right here. Comparison against length and id cutoffs
+							# populates the Data table.
+							if (!(defined($HITS->{$q}->{$refdb})) &&  # i.e., this is the top hit to this genome
+								($per_id >= $id_cutoff) &&					# and hit is above the score threshold
+								((($f[3]-$f[2]+1)/$f[1] > $length_cutoff) || (($f[8]-$f[7]+1)/$f[6] > $length_cutoff))) {	# and it meets the length threshold
+								my $score = $HITS->{$q}->{self_hit} ? $bits/$HITS->{$q}->{self_hit} : 1;
+								$HITS->{$q}->{$refdb} = {'header' => $header,
+															'tophit' => $r,
+															'per_id' => $per_id,
+															'bits'   => $bits,
+															'score'  => 1,
+															'blast_data' => $line};
+								$HITCOUNT{$qrydb}{$refdb}++;
+							}
+						}
 					}
 				}
 			}

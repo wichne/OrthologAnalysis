@@ -5,7 +5,7 @@ use Bio::DB::Taxonomy;
 use warnings;
 use Exporter qw(import);
  
-our @EXPORT = qw(id_from_accession parse_protein_fasta_files parse_gff_files);
+our @EXPORT = qw(id_from_accession parse_protein_fasta_files parse_gff_files parse_cdhit_clstr);
 
 sub id_from_accession {
     my $accstr = shift;
@@ -29,6 +29,33 @@ sub id_from_accession {
     $acc =~ s/^cds-//;
 
     return $acc;
+}
+
+sub parse_cdhit_clstr {
+	my $clstr_file = shift;
+	open (my $clstr, $clstr_file) or die "Can't open $clstr_file for read: $!\n";
+	my ($this_id, @members);
+	my %lookup;
+	my %reverse;
+	while (my $line = <$clstr>) {
+		if ($line =~ /^\d+\s+\d+aa, >(.*)\.\.\./) {
+			push @members, $1;
+			if ($line =~ /^\d+\s+\d+aa, >(.*)\.\.\. \*/) {
+				$this_id = $1;
+			}
+		} elsif ($line =~ /^>/) {
+			if (@members && !$this_id) { die "What, no primary member (this_id)? " . $members[0] . "\n" }
+			else { 
+				foreach my $m (@members) { 
+					$lookup{$this_id}->{$m}++; 
+					$reverse{$m} = $this_id; 
+				} 
+			}
+			@members = ();
+			$this_id = "";
+		}
+	}
+	return \%lookup, \%reverse;
 }
 
 sub parse_protein_fasta_files {
@@ -92,12 +119,12 @@ sub parse_gff_files {
 	my $NCBItax = Bio::DB::Taxonomy->new(-source => 'entrez');
 
     foreach my $gff_file (glob("$path/*.$nameglob")) {
-		# parse the db name
+		# parse the db name/handle from the filename
 		my ($db, $organism_name);
 		if ($gff_file =~ /$path\/(.*)\.$nameglob$/) {
 			$db = $1;
 		} 
-		if (! $db) { die("Couldn't parse db name from '$gff_file'\n") }
+		if (! $db) { die("Couldn't parse db handle from '$gff_file'\n") }
 		#else { print STDERR "\t$gff_file -> $db\n" }
 
 		$gff_count++;
@@ -105,6 +132,9 @@ sub parse_gff_files {
 
 		while (my $line = <$G>) {
 			my ($acc, $id, $product, $ec, $gene, $locus_tag, $pseudo, $Name, $protein_id);
+
+			# If possible, fetch the organism name using the taxon_id reported in the header
+			# Otherwise we can end up with relatively anonymous db handles
 			if ($line =~ /^#/) {
 				# This is what the RefSeq species line looks like as of 2025-08-12
 				##species https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=2496117
@@ -120,7 +150,10 @@ sub parse_gff_files {
 				}
 				next;
 			}
+
+			# this could be dangerous if the file is a multi-molecule GFF - is that a thing?
 			last if ($line =~ /^>/); # have hit the fasta section
+
 			chomp $line;
 			next if (!$line);
 			my @l = split(/\t/, $line);
@@ -137,6 +170,7 @@ sub parse_gff_files {
 			# We only care about protein records, with a few exceptions
 			next unless $l[2] eq "CDS" or $l[2] eq "Chain" or $l[2] eq "pseudogene";
 
+			# parse the tags looking for identifiers, annotations
 			my @tags = split(/\;/, $l[8]);
 			if ($l[2] eq "Chain") { $id = id_from_accession($l[0])}
 			foreach my $t (@tags) {
@@ -156,6 +190,7 @@ sub parse_gff_files {
 
 			# if we have a target list of accessions that must be matched,
 			# find the field that contains the correct accession
+			# i.e., find the identifiers that match those found in the FAA
 			if ($TargetFastaIds) {
 				foreach my $a (($id, $locus_tag, $Name, $protein_id)) {
 					if ($a && defined $TargetFastaIds->{$a}) { $acc = $a; last; }
@@ -175,7 +210,8 @@ sub parse_gff_files {
 			$PtoANN->{$acc} = {'product' => $product,
 					'EC_num' => $ec,
 					'gene_sym' => $gene,
-					'locus_tag' => $locus_tag };
+					#'locus_tag' => $locus_tag 
+					};
 
 			if (defined $PtoDB->{$acc}) {
 				if (grep /$db/, @{$PtoDB->{$acc}}) {

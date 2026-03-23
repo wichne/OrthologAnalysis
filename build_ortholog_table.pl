@@ -34,28 +34,39 @@ my $orthomcl_file = "groups.txt";
     "faext=s" => \$faext,
     );
 
+# two log files for some reason
 if (! $prefix) { $prefix = "ORTHOLOGS"; }
 # Instantiate LOG file for testing
 open (my $logh, ">>$prefix.$$.log");
+open LOG, ">build_ortholog_table.$$.log";
 
+# dbs are kept track of by the name of the input annotation file (gff or gb?)
 for my $f (glob("$path/input/*.$nameglob")) { $f =~ /\/input\/(.*)\.$nameglob$/; push @dbs, $1 }
 if (! @dbs) { die "Need to have a $nameglob file for each genome in $path/input/\n" }
-#$prefix or die "Please provide an orthlog family prefix with --namebase\n";
-#$bbhfile or die "Please provide multiparanoid.out file with --bbh";
-#$synfile or die "Please provide synortho.out with -syn";
-#$cluster_file or die "Please provide out.mcl.all.I40 with --mcl";
+
 
 # first we need to link all the protein identifiers with their databases
 # go through each dataset and build PtoDB
+# $FAAtoP has structure @{$FAAtoP->{$db}} holding a list of protein ids
+# $PtoFAA has structure @{PtoFAA->{$acc}} holding a list of db ids
+# $PtoDB and $DBtoP should be the same as $PtoFAA and $FAAtoP.
 # The FASTA file records
 my ($PtoFAA, $FAAtoP) = &parse_protein_fasta_files("input", $faext);
 my ($PtoDB, $DBtoP, $PtoANN, $DBtoORG) = &parse_gff_files("input", $nameglob, $PtoFAA, $logh);
+
+# read in the re-redundification information
+# $PtoP is list of all pids that map to the single nr pid
+# while $PotP is a lookup of pid giving nr pid
+our ($PtoP, $PotP) = parse_cdhit_clstr("$path/output/all.nr.fasta.clstr");
 
 # Make sure all accessions in fasta file and gff are associated with a db,
 # even if they are not present in both files.
 foreach my $acc(keys %$PtoFAA) { 
 	foreach my $db (@{$PtoFAA->{$acc}}) {
-		if (! defined $PtoDB->{$acc} || ! grep /$db/, @{$PtoDB->{$acc}}) { push @{$PtoDB->{$acc}}, $db };
+		if (! defined $PtoDB->{$acc} || ! grep /$db/, @{$PtoDB->{$acc}}) { 
+			push @{$PtoDB->{$acc}}, $db;
+			warn("WARN: $acc was in FAA but not GFF for $db")
+		}
 	}
 }
 
@@ -64,14 +75,14 @@ foreach my $db(keys %$FAAtoP) { $DB{$db}->{in} = scalar(@{$FAAtoP->{$db}}) }
 
 # Now we read in the different data types
 # each parser returns two structures: one with protid/famid, one with famid/db/protidarray
-# BBH
+# BBH - determination requires reredundification, so no additional processing needed
 my ($PtoB, $BtoP);
 if (-e "$path/output/$bbhfile") {
     print $logh "Parsing BBH from '$path/output/$bbhfile'...\n";
     ($PtoB, $BtoP) = &read_BBH("$path/output/$bbhfile") if ($bbhfile);
 } else { warn "Couldn't find BBH file $bbhfile "}
 
-# synteny
+# synteny - based on BBH, so no additional processing needed
 my ($PtoS, $StoP);
 if (-e "$path/output/$synfile") {
     print $logh "Parsing synteny from '$path/output/$synfile'...\n";
@@ -92,7 +103,7 @@ if (-e "$path/output/$cluster_file") {
     ($PtoM, $MtoP) = &read_MCL("$path/output/$cluster_file") if ($cluster_file);
 } else { warn "Couldn't find MCL file $cluster_file "}
 
-# OrthoFinder
+# OrthoFinder - uses the raw input faa files, so no additional processing needed (plus output is columnized by genome so no confusion)
 my($PtoOF, $OFtoP);
 if (-e "$path/output/$OrthoFinder_file") {
     print $logh "Parsing OrthoFinder clusters from '$path/output/$OrthoFinder_file'...\n";
@@ -121,7 +132,7 @@ $| =1;
 print $OUT "MCLFamID\tOrthoFinder\tBBHFamID\tMMSEQS2\tSynFamID\tHMMFam\tGenomeCount\tGeneCount\tProduct\tGene\tRole\tEC\tTC";
 foreach my $d(@dbs) { 
 	if (defined $DBtoORG->{$d}) {
-		print $OUT "\t" . $DBtoORG->{$d};
+		print $OUT "\t$d|" . $DBtoORG->{$d};
 	} else {
 		print $OUT "\t$d";
 	}
@@ -154,6 +165,7 @@ for my $famid(sort { $COUNT{$b} <=> $COUNT{$a} || $a cmp $b } keys %COUNT ) {
 
     my ($type, $struct) = which_type($famid);
     my ($gcount, $ocount, $thisfam, %ann, %genes);
+
     for my $db (keys (%{$struct})) {
 		# keep track of how many members for this genome
 		my $go_n = 0;
@@ -162,11 +174,12 @@ for my $famid(sort { $COUNT{$b} <=> $COUNT{$a} || $a cmp $b } keys %COUNT ) {
 			$go_n++;
 			push @{$genes{$db}}, $p;
 			# determine common family assignments
+			# thisfam accumulates counts of which families each member of this family belong to
 			$thisfam = fam_intersect($thisfam, $p);
 			if (! %ann ||
-			$ann{'product'} =~ /^\#/ ||
-			$ann{'product'} =~ /hypothetical protein/ ||
-			$ann{'product'} =~ /^\s*bin\=[^;]+;\s*$/) {
+				$ann{'product'} =~ /^\#/ ||
+				$ann{'product'} =~ /hypothetical protein/ ||
+				$ann{'product'} =~ /^\s*bin\=[^;]+;\s*$/) {
 				%ann = %{$PtoANN->{$p}} if ($p && defined $PtoANN->{$p});
 			}
 			$DB{$db}->{'out'}++;
@@ -200,8 +213,8 @@ exit();
 
 sub which_type {
     my $famid = shift;
-    my %opts = ('mclfam' => $MtoP, 'mm' => $MMtoP, 'og' => $OFtoP, # 'orthomcl' => $OMtoP, 
-		'synfam' => $StoP, 'bbhfam' => $BtoP, 'hmmfam' => $HtoP);
+    my %opts = ('mclfam' => $MtoP, 'og' => $OFtoP, 'mm' => $MMtoP, # 'orthomcl' => $OMtoP, 
+		'hmmfam' => $HtoP, 'bbhfam' => $BtoP, 'synfam' => $StoP, );
     while (my ($type, $struct) = each %opts) {
 		if (defined $struct->{$famid}) {
 		    return $type, $struct->{$famid};
@@ -398,15 +411,19 @@ sub read_MCL {
 		my @f = split /\t/, $line;
 		foreach my $f(@f) {
 			if (! $f) { next }
-			my $acc = id_from_accession($f);
-			if (defined $PtoC{$acc}) { 
-				print $logh "MCL: $fam_id: protein $acc has already been assigned to $PtoC{$acc}\n";
-				next; 
-			}
-			foreach my $db (@{$PtoDB->{$acc}}) {
-				push @{$CtoP{$fam_id}->{$db}}, $acc if (defined $PtoDB->{$acc});
-				$PtoC{$acc} = $fam_id; # link cluster id to gene
-			}			
+			# account for nonredundancy
+			foreach $a (keys %{$PtoP->{$f}}) {
+				my $acc = id_from_accession($a);
+				if (defined $PtoC{$acc}) { 
+					print $logh "MCL: $fam_id: protein $acc has already been assigned to $PtoC{$acc}\n";
+					next; 
+				}
+				# account for redundancy
+				foreach my $db (@{$PtoDB->{$acc}}) {
+					push @{$CtoP{$fam_id}->{$db}}, $acc if (defined $PtoDB->{$acc});
+					$PtoC{$acc} = $fam_id; # link cluster id to gene
+				}
+			}		
 		}
     }
     return \%PtoC, \%CtoP;
@@ -473,11 +490,7 @@ sub read_mmseqs2 {
 			warn "$refacc isn't in a proteome faa\n";
 			next;
 		}
-		my $thisacc = &id_from_accession($f[1]);
-		if (! defined $PtoDB->{$thisacc}) {
-			warn "$thisacc isn't in a proteome faa\n";
-			next;
-		}
+
 		# because mmseqs uses the first acc in the family as the family name,
 		# we need to keep track of what that name is in $rep_seq
 		if ($refacc ne $rep_seq) {
@@ -485,13 +498,26 @@ sub read_mmseqs2 {
 			$rep_seq = $refacc;
 			$thisFam = sprintf "MMS%05d", ++$index;
 		}
-		if (defined $PtoMM{$thisacc}) { # see if this member is already a member of another family
-			print $logh "MMSEQS2: $thisFam ($rep_seq): protein $thisacc has already been assigned to $PtoMM{$thisacc}\n";
-			next;
-		}
-		$PtoMM{$thisacc} = $thisFam; # assign the member to a family
-		foreach my $db (@{$PtoDB->{$thisacc}}) {
-			push @{$MMtoP{$thisFam}->{$db}}, $thisacc;
+
+		# account for non-redundancy
+		foreach my $a (keys %{$PtoP->{$f[1]}}) {
+			my $thisacc = &id_from_accession($a);
+
+			if (! defined $PtoDB->{$thisacc}) {
+				warn "$thisacc isn't in a proteome faa\n";
+				next;
+			}
+
+			if (defined $PtoMM{$thisacc}) { # see if this member is already a member of another family
+				print $logh "MMSEQS2: $thisFam ($rep_seq): protein $thisacc has already been assigned to $PtoMM{$thisacc}\n";
+				next;
+			}
+
+			$PtoMM{$thisacc} = $thisFam; # assign the member to a family
+			# account for cross-genome redundancy of accessions
+			foreach my $db (@{$PtoDB->{$thisacc}}) {
+				push @{$MMtoP{$thisFam}->{$db}}, $thisacc;
+			}
 		}
 	}
     return \%PtoMM, \%MMtoP;
@@ -507,14 +533,18 @@ sub read_HMM {
 		chomp $line;
 		my @f = split(/\s+/, $line, 19);
 		my $hmm_acc = $f[3];
-		my $acc = id_from_accession($f[0]);
-		if (defined $PtoH{$acc}) { 
-			print $logh "HMM: $hmm_acc: protein $acc has already been assigned to $PtoH{$acc}\n";
-			next;
-		}
-		$PtoH{$acc} = $hmm_acc;
-		foreach my $db (@{$PtoDB->{$acc}}) {
-			push @{$HtoP{$hmm_acc}->{$db}}, $acc;
+
+		# account for non-redundancy
+		foreach my $a (keys %{$PtoP->{$f[0]}}) {
+			my $acc = id_from_accession($a);
+			if (defined $PtoH{$acc}) { 
+				print $logh "HMM: $hmm_acc: protein $acc has already been assigned to $PtoH{$acc}\n";
+				next;
+			}
+			$PtoH{$acc} = $hmm_acc;
+			foreach my $db (@{$PtoDB->{$acc}}) {
+				push @{$HtoP{$hmm_acc}->{$db}}, $acc;
+			}
 		}
 	}
     return (\%PtoH, \%HtoP);	    

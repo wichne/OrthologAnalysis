@@ -165,7 +165,7 @@ for $sp1(@species) {
 	    undef $new; undef $seeds;
 	    $seeds = findOrthos($a_cluster, $thepair);
 	    
-#find recordset of orthologs of the both species (for cluster a) from the pairwise subset i-j
+		# find recordset of orthologs of the both species (for cluster a) from the pairwise subset i-j
 	    next if !defined($seeds->[0]);
 	  LINE1:for $gg(@{$seeds}) {
 	      next if (!$gg->[$place{'main'}] or $gg->[$nplaces]);
